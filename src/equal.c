@@ -1,5 +1,6 @@
 #include "vctrs.h"
-#include <math.h>
+
+#include "decl/equal-decl.h"
 
 // -----------------------------------------------------------------------------
 
@@ -68,8 +69,8 @@ SEXP vec_equal(
   SEXP x_proxy = PROTECT(vec_proxy_equal(x));
   SEXP y_proxy = PROTECT(vec_proxy_equal(y));
 
-  x_proxy = PROTECT(vec_normalize_encoding(x_proxy));
-  y_proxy = PROTECT(vec_normalize_encoding(y_proxy));
+  x_proxy = PROTECT(obj_encode_utf8(x_proxy));
+  y_proxy = PROTECT(obj_encode_utf8(y_proxy));
 
   enum vctrs_type type = vec_proxy_typeof(x_proxy);
 
@@ -321,16 +322,88 @@ void vec_equal_col_na_propagate(
 
 // -----------------------------------------------------------------------------
 
+// [[ register() ]]
+r_obj* ffi_obj_equal(r_obj* x, r_obj* y) {
+  return r_lgl(obj_equal(x, y));
+}
+
+// [[ include("vctrs.h") ]]
+bool obj_equal(r_obj* x, r_obj* y) {
+  x = KEEP(obj_encode_utf8(x));
+  y = KEEP(obj_encode_utf8(y));
+
+  const bool out = obj_equal_utf8(x, y);
+
+  FREE(2);
+  return out;
+}
+
+// Assumes `obj_encode_utf8()` has already been called
+// [[ include("vctrs.h") ]]
+bool obj_equal_utf8(r_obj* x, r_obj* y) {
+  const enum r_type type = r_typeof(x);
+
+  // Types must be the same
+  if (type != r_typeof(y)) {
+    return false;
+  }
+
+  // Every type has a chance for an "equal pointer" optimization
+  if (x == y) {
+    return true;
+  }
+
+  switch (type) {
+  // Pure pointer comparison. If it didn't early exit in the pointer
+  // comparison above, then they must not be equal.
+  case R_TYPE_null:
+  case R_TYPE_symbol:
+  case R_TYPE_special:
+  case R_TYPE_builtin:
+  case R_TYPE_string:
+  case R_TYPE_environment:
+  case R_TYPE_pointer:
+    return false;
+
+  // Vectors
+  case R_TYPE_logical:
+  case R_TYPE_integer:
+  case R_TYPE_double:
+  case R_TYPE_character:
+  case R_TYPE_raw:
+  case R_TYPE_complex:
+  case R_TYPE_list:
+    return obj_vec_equal(x, y, type);
+
+  // Expression vectors
+  case R_TYPE_expression:
+    return obj_expr_equal(x, y);
+
+  // Node like
+  case R_TYPE_dots:
+  case R_TYPE_call:
+  case R_TYPE_pairlist:
+  case R_TYPE_bytecode:
+    return obj_node_equal(x, y);
+
+  // Functions
+  case R_TYPE_closure:
+    return obj_fn_equal(x, y);
+
+  default:
+    stop_unimplemented_type("obj_equal_utf8", type);
+  }
+}
+
 // Missingness is never propagated through objects,
 // so `na_equal` is always `true` in these macros
-
-#define EQUAL_ALL(CTYPE, CONST_DEREF, EQUAL_NA_EQUAL)     \
+#define OBJ_VEC_EQUAL(CTYPE, CONST_DEREF, EQUAL_NA_EQUAL) \
   do {                                                    \
-    const CTYPE* p_x = CONST_DEREF(x);                    \
-    const CTYPE* p_y = CONST_DEREF(y);                    \
+    CTYPE const* v_x = CONST_DEREF(x);                    \
+    CTYPE const* v_y = CONST_DEREF(y);                    \
                                                           \
-    for (R_len_t i = 0; i < n; ++i) {                     \
-      if (!EQUAL_NA_EQUAL(p_x[i], p_y[i])) {              \
+    for (r_ssize i = 0; i < n; ++i) {                     \
+      if (!EQUAL_NA_EQUAL(v_x[i], v_y[i])) {              \
         return false;                                     \
       }                                                   \
     }                                                     \
@@ -338,16 +411,56 @@ void vec_equal_col_na_propagate(
   }                                                       \
   while (0)
 
+static inline bool obj_vec_equal(r_obj* x, r_obj* y, enum r_type type) {
+  const r_ssize n = r_length(x);
+
+  // Length check
+  if (n != r_length(y)) {
+    return false;
+  }
+
+  // Attribute check
+  if (!obj_attrib_equal(x, y)) {
+    return false;
+  }
+
+  // Data check
+  switch (type) {
+  case R_TYPE_logical: OBJ_VEC_EQUAL(int, r_lgl_cbegin, lgl_equal_na_equal);
+  case R_TYPE_integer: OBJ_VEC_EQUAL(int, r_int_cbegin, int_equal_na_equal);
+  case R_TYPE_double: OBJ_VEC_EQUAL(double, r_dbl_cbegin, dbl_equal_na_equal);
+  case R_TYPE_character: OBJ_VEC_EQUAL(r_obj*, r_chr_cbegin, chr_equal_na_equal);
+  case R_TYPE_raw: OBJ_VEC_EQUAL(Rbyte, r_raw_cbegin, raw_equal_na_equal);
+  case R_TYPE_complex: OBJ_VEC_EQUAL(r_complex, r_cpl_cbegin, cpl_equal_na_equal);
+  case R_TYPE_list: OBJ_VEC_EQUAL(r_obj*, r_list_cbegin, list_equal_na_equal);
+  default: r_stop_unreachable();
+  }
+}
+
+#undef OBJ_VEC_EQUAL
+
 // Same as implementation for lists where we check length and attributes as
 // well, but `VECTOR_PTR_RO()` doesn't support EXPRSXP, so we must use a
 // separate loop that uses `VECTOR_ELT()` instead.
-static inline
-bool expr_equal_all(SEXP x, SEXP y, R_len_t n) {
-  for (R_len_t i = 0; i < n; ++i) {
-    SEXP x_elt = VECTOR_ELT(x, i);
-    SEXP y_elt = VECTOR_ELT(y, i);
+static inline bool obj_expr_equal(r_obj* x, r_obj* y) {
+  const r_ssize n = r_length(x);
 
-    if (!equal_object_normalized(x_elt, y_elt)) {
+  // Length check
+  if (n != r_length(y)) {
+    return false;
+  }
+
+  // Attribute check
+  if (!obj_attrib_equal(x, y)) {
+    return false;
+  }
+
+  // Data check
+  for (r_ssize i = 0; i < n; ++i) {
+    r_obj* x_elt = r_list_get(x, i);
+    r_obj* y_elt = r_list_get(y, i);
+
+    if (!obj_equal_utf8(x_elt, y_elt)) {
       return false;
     }
   }
@@ -355,178 +468,123 @@ bool expr_equal_all(SEXP x, SEXP y, R_len_t n) {
   return true;
 }
 
-static inline bool vec_equal_attrib(SEXP x, SEXP y);
-
-// [[ include("vctrs.h") ]]
-bool equal_object(SEXP x, SEXP y) {
-  x = PROTECT(vec_normalize_encoding(x));
-  y = PROTECT(vec_normalize_encoding(y));
-
-  bool out = equal_object_normalized(x, y);
-
-  UNPROTECT(2);
-  return out;
-}
-
-// Assumes `vec_normalize_encoding()` has already been called
-// [[ include("vctrs.h") ]]
-bool equal_object_normalized(SEXP x, SEXP y) {
-  SEXPTYPE type = TYPEOF(x);
-
-  if (type != TYPEOF(y)) {
+static inline bool obj_node_equal(r_obj* x, r_obj* y) {
+  // Attribute check
+  if (!obj_attrib_equal(x, y)) {
     return false;
   }
 
-  // Pointer comparison is all that is required for these types
-  switch (type) {
-  case NILSXP:
-  case SYMSXP:
-  case SPECIALSXP:
-  case BUILTINSXP:
-  case CHARSXP:
-  case ENVSXP:
-  case EXTPTRSXP:
-    return x == y;
-  }
-
-  // For other types, try a pointer comparison first before
-  // performing an in depth equality check
-  if (x == y) {
-    return true;
-  }
-
-  switch (type) {
-  // Handled below
-  case LGLSXP:
-  case INTSXP:
-  case REALSXP:
-  case STRSXP:
-  case RAWSXP:
-  case CPLXSXP:
-  case EXPRSXP:
-  case VECSXP: break;
-
-  case DOTSXP:
-  case LANGSXP:
-  case LISTSXP:
-  case BCODESXP: {
-    if (!equal_object_normalized(ATTRIB(x), ATTRIB(y))) {
-      return false;
-    }
-
-    if (!equal_object_normalized(CAR(x), CAR(y))) {
-      return false;
-    }
-
-    x = CDR(x);
-    y = CDR(y);
-
-    if (!equal_object_normalized(x, y)) {
-      return false;
-    }
-
-    return true;
-  }
-
-  case CLOSXP:
-    if (!equal_object_normalized(ATTRIB(x), ATTRIB(y))) {
-      return false;
-    }
-    if (!equal_object_normalized(r_fn_body(x), r_fn_body(y))) {
-      return false;
-    }
-    if (!equal_object_normalized(r_fn_env(x), r_fn_env(y))) {
-      return false;
-    }
-    if (!equal_object_normalized(r_fn_formals(x), r_fn_formals(y))) {
-      return false;
-    }
-    return true;
-
-  case NILSXP:
-  case SYMSXP:
-  case SPECIALSXP:
-  case BUILTINSXP:
-  case CHARSXP:
-  case ENVSXP:
-  case EXTPTRSXP:
-    // These are handled above with pointer comparison
-    r_stop_internal("Unexpected reference type.");
-
-  default:
-    stop_unimplemented_type("equal_object_normalized", TYPEOF(x));
-  }
-
-  R_len_t n = Rf_length(x);
-  if (n != Rf_length(y)) {
+  // Tag check
+  if (!obj_equal_utf8(r_node_tag(x), r_node_tag(y))) {
     return false;
   }
 
-  if (!vec_equal_attrib(x, y)) {
+  // Value check
+  if (!obj_equal_utf8(r_node_car(x), r_node_car(y))) {
     return false;
   }
 
-  switch (type) {
-  case LGLSXP:  EQUAL_ALL(int, LOGICAL_RO, lgl_equal_na_equal);
-  case INTSXP:  EQUAL_ALL(int, INTEGER_RO, int_equal_na_equal);
-  case REALSXP: EQUAL_ALL(double, REAL_RO, dbl_equal_na_equal);
-  case STRSXP:  EQUAL_ALL(SEXP, STRING_PTR_RO, chr_equal_na_equal);
-  case RAWSXP:  EQUAL_ALL(Rbyte, RAW_RO, raw_equal_na_equal);
-  case CPLXSXP: EQUAL_ALL(Rcomplex, COMPLEX_RO, cpl_equal_na_equal);
-  case VECSXP:  EQUAL_ALL(SEXP, VECTOR_PTR_RO, list_equal_na_equal);
-
-  // Want the length and attribute checks that are used on vectors,
-  // but needs its own special iteration loop
-  case EXPRSXP: return expr_equal_all(x, y, n);
-
-  default: stop_unimplemented_type("equal_object", type);
-  }
-}
-
-#undef EQUAL_ALL
-
-// [[ register() ]]
-SEXP vctrs_equal_object(SEXP x, SEXP y) {
-  return Rf_ScalarLogical(equal_object(x, y));
-}
-
-// TODO: Sort attributes by tag before comparison
-
-static inline bool vec_equal_attrib(SEXP x, SEXP y) {
-  SEXP x_attrs = ATTRIB(x);
-  SEXP y_attrs = ATTRIB(y);
-
-  while (x_attrs != R_NilValue) {
-    if (y_attrs == R_NilValue) {
-      return false;
-    }
-
-    SEXP x_tag = TAG(x_attrs);
-    SEXP y_tag = TAG(x_attrs);
-
-    if (x_tag != y_tag) {
-      return false;
-    }
-
-    if (!equal_object_normalized(CAR(x_attrs), CAR(y_attrs))) {
-      return false;
-    }
-
-    x_attrs = CDR(x_attrs);
-    y_attrs = CDR(y_attrs);
+  // Check rest
+  if (!obj_equal_utf8(r_node_cdr(x), r_node_cdr(y))) {
+    return false;
   }
 
   return true;
 }
 
+static inline bool obj_fn_equal(r_obj* x, r_obj* y) {
+  // Attribute check
+  if (!obj_attrib_equal(x, y)) {
+    return false;
+  }
 
-// [[ include("vctrs.h") ]]
-bool equal_names(SEXP x, SEXP y) {
-  SEXP x_names = PROTECT(Rf_getAttrib(x, R_NamesSymbol));
-  SEXP y_names = PROTECT(Rf_getAttrib(y, R_NamesSymbol));
+  // Function body check
+  if (!obj_equal_utf8(r_fn_body(x), r_fn_body(y))) {
+    return false;
+  }
 
-  bool out = equal_object(x_names, y_names);
+  // Function environment check
+  if (!obj_equal_utf8(r_fn_env(x), r_fn_env(y))) {
+    return false;
+  }
 
-  UNPROTECT(2);
+  // Function formals check
+  if (!obj_equal_utf8(r_fn_formals(x), r_fn_formals(y))) {
+    return false;
+  }
+
+  return true;
+}
+
+struct attrib_equal_data {
+  r_obj* y;
+  r_ssize x_size;
+};
+struct attrib_count_data {
+  r_ssize y_size;
+};
+
+// Compares attributes of `x` and `y` in an order-independent manner by looking
+// up each of `x`'s attributes in `y` by tag, then verifying `y` has no extra
+// attributes.
+//
+// Note that this is not very efficient, but we can't do much better if we want
+// order-independent comparisons since we no longer have direct access to the
+// pairlists via `ATTRIB()`. It only really affects equality comparisons with
+// lists that have elements with many attributes, which is fairly rare.
+static inline bool obj_attrib_equal(r_obj* x, r_obj* y) {
+  const bool x_has_attrib = r_attrib_has_any(x);
+  const bool y_has_attrib = r_attrib_has_any(y);
+
+  if (!x_has_attrib && !y_has_attrib) {
+    // Neither have attributes
+    return true;
+  }
+
+  if (x_has_attrib != y_has_attrib) {
+    // One or the other has attributes, but not both
+    return false;
+  }
+
+  // Ok, now we know both have attributes, compare them
+  struct attrib_equal_data equal_data = {
+    .y = y,
+    .x_size = 0
+  };
+  r_obj* result = r_attrib_map(x, obj_attrib_equal_cb, &equal_data);
+
+  // We got the signal that an attribute was different
+  if (result == r_null) {
+    return false;
+  }
+
+  // All attributes in `x` equal attributes in `y`.
+  // Lastly,  ensure `y` doesn't have more attributes than `x`.
+  struct attrib_count_data count_data = {
+    .y_size = 0
+  };
+  r_attrib_map(y, obj_attrib_count_cb, &count_data);
+
+  return equal_data.x_size == count_data.y_size;
+}
+
+static r_obj* obj_attrib_equal_cb(r_obj* tag, r_obj* value, void* data) {
+  struct attrib_equal_data* p_data = (struct attrib_equal_data*) data;
+  p_data->x_size++;
+
+  r_obj* y_value = KEEP(r_attrib_get(p_data->y, tag));
+
+  // Return `r_null` when different to signal that we are done
+  SEXP out = obj_equal_utf8(value, y_value) ? NULL : r_null;
+
+  FREE(1);
   return out;
+}
+
+static r_obj* obj_attrib_count_cb(r_obj* _tag, r_obj* _value, void* data) {
+  struct attrib_count_data* p_data = (struct attrib_count_data*) data;
+  p_data->y_size++;
+
+  // Continue
+  return NULL;
 }

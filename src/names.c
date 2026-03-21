@@ -123,8 +123,8 @@ r_obj* vec_as_custom_names(r_obj* names, const struct name_repair_opts* opts) {
   // Don't use vctrs dispatch utils because we match argument positionally
   r_obj* call = KEEP(r_call2(syms_repair, syms_names));
   r_obj* mask = KEEP(r_alloc_empty_environment(R_GlobalEnv));
-  r_env_poke(mask, syms_repair, opts->fn);
-  r_env_poke(mask, syms_names, names);
+  r_env_bind(mask, syms_repair, opts->fn);
+  r_env_bind(mask, syms_names, names);
   r_obj* out = KEEP(r_eval(call, mask));
 
   vec_validate_minimal_names(out, r_length(names), opts->call);
@@ -774,8 +774,6 @@ r_obj* vec_set_rownames(r_obj* x, r_obj* names, bool proxy, const enum vctrs_own
     return set_rownames_dispatch(x, names);
   }
 
-  int nprot = 0;
-
   r_obj* dim_names = r_attrib_get(x, r_syms.dim_names);
 
   // Early exit when no new row names and no existing row names
@@ -785,20 +783,22 @@ r_obj* vec_set_rownames(r_obj* x, r_obj* names, bool proxy, const enum vctrs_own
     }
   }
 
-  x = KEEP_N(vec_clone_referenced(x, ownership), &nprot);
+  // Okay, now protect `dim_names`
+  KEEP(dim_names);
+
+  x = KEEP(vec_clone_referenced(x, ownership));
 
   if (dim_names == r_null) {
-    dim_names = KEEP_N(r_alloc_list(vec_dim_n(x)), &nprot);
+    dim_names = KEEP(r_alloc_list(vec_dim_n(x)));
   } else {
     // Also clone attribute
-    dim_names = KEEP_N(r_clone(dim_names), &nprot);
+    dim_names = KEEP(r_clone(dim_names));
   }
 
   r_list_poke(dim_names, 0, names);
-
   r_attrib_poke(x, r_syms.dim_names, dim_names);
 
-  FREE(nprot);
+  FREE(3);
   return x;
 }
 

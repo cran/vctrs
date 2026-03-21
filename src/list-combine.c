@@ -1084,7 +1084,7 @@ bool list_all_have_class(r_obj* xs, r_obj* class) {
 static
 bool obj_has_class(r_obj* x, r_obj* class) {
   r_obj* x_class = KEEP(r_class(x));
-  bool out = equal_object(x_class, class);
+  bool out = obj_equal(x_class, class);
   FREE(1);
   return out;
 }
@@ -1417,7 +1417,7 @@ r_obj* vec_recycle_xs_fallback(
   struct r_lazy error_call
 ) {
   r_ssize xs_size = vec_size(xs);
-  r_obj* xs_names = r_names(xs);
+  r_obj* xs_names = KEEP(r_names(xs));
   xs = KEEP(r_clone_referenced(xs));
 
   r_ssize i = 0;
@@ -1439,7 +1439,7 @@ r_obj* vec_recycle_xs_fallback(
     r_list_poke(xs, i, vec_recycle_fallback(x, index_size, p_x_arg, error_call));
   }
 
-  FREE(2);
+  FREE(3);
   return xs;
 }
 
@@ -1458,7 +1458,7 @@ r_obj* vec_slice_xs_fallback(
   struct r_lazy error_call
 ) {
   r_ssize xs_size = vec_size(xs);
-  r_obj* xs_names = r_names(xs);
+  r_obj* xs_names = KEEP(r_names(xs));
   xs = KEEP(r_clone_referenced(xs));
 
   r_ssize i = 0;
@@ -1495,7 +1495,7 @@ r_obj* vec_slice_xs_fallback(
     r_list_poke(xs, i, x);
   }
 
-  FREE(2);
+  FREE(3);
   return xs;
 }
 
