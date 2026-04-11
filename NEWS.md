@@ -1,3 +1,9 @@
+# vctrs 0.7.3
+
+* Experimentally turned `KeepSource: true` on in `DESCRIPTION`.
+
+* Fixed an accidental usage of non-API `PRVALUE()` (#2165).
+
 # vctrs 0.7.2
 
 * `vec_restore()`'s default method now consistently clears unrecognized attributes from `x`.
