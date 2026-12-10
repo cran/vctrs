@@ -411,9 +411,9 @@ character vector, which can be arbitrarily long, so the prototype just
 shows a hash. If the hash of two factors is equal, it’s highly likely
 that their levels are also equal.</p>
 <div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="fu">vec_ptype_show</span>(<span class="fu">factor</span>(<span class="st">&quot;a&quot;</span>))</span>
-<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="co">#&gt; Prototype: factor&lt;4d52a&gt;</span></span>
+<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="co">#&gt; Prototype: factor&lt;345dd&gt;</span></span>
 <span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a><span class="fu">vec_ptype_show</span>(<span class="fu">ordered</span>(<span class="st">&quot;b&quot;</span>))</span>
-<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a><span class="co">#&gt; Prototype: ordered&lt;9b7e3&gt;</span></span></code></pre></div>
+<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a><span class="co">#&gt; Prototype: ordered&lt;3e2c8&gt;</span></span></code></pre></div>
 <p>While <code>vec_ptype_show()</code> prints only the hash, the
 prototype object itself does contain all levels:</p>
 <div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="fu">vec_ptype</span>(<span class="fu">factor</span>(<span class="st">&quot;a&quot;</span>))</span>
@@ -627,7 +627,7 @@ that common type. That’s the job of <code>vec_cast_common()</code>:</p>
 <span id="cb19-5"><a href="#cb19-5" tabindex="-1"></a><span class="co"># Cast fails</span></span>
 <span id="cb19-6"><a href="#cb19-6" tabindex="-1"></a><span class="fu">vec_cast</span>(<span class="fu">c</span>(<span class="fl">1.5</span>, <span class="fl">2.5</span>), <span class="fu">factor</span>(<span class="st">&quot;a&quot;</span>))</span>
 <span id="cb19-7"><a href="#cb19-7" tabindex="-1"></a><span class="co">#&gt; Error:</span></span>
-<span id="cb19-8"><a href="#cb19-8" tabindex="-1"></a><span class="co">#&gt; ! Can&#39;t convert `c(1.5, 2.5)` &lt;double&gt; to &lt;factor&lt;4d52a&gt;&gt;.</span></span></code></pre></div>
+<span id="cb19-8"><a href="#cb19-8" tabindex="-1"></a><span class="co">#&gt; ! Can&#39;t convert `c(1.5, 2.5)` &lt;double&gt; to &lt;factor&lt;345dd&gt;&gt;.</span></span></code></pre></div>
 <p>If a cast is possible in general (i.e., double -&gt; integer), but
 information is lost for a specific input (e.g. 1.5 -&gt; 1), it will
 generate an error.</p>
